@@ -17,6 +17,7 @@ type NitroComposeFlowFilterNode = {
     value?: number;
     within_days?: number;
     since?: string;
+    where?: Array<Record<string, unknown>>;
     [key: string]: unknown;
   } |
   {
@@ -30,7 +31,8 @@ type NitroComposeFlowFlowStep = {
     type: "email" | "sms" | "wait" | "split" | "random_split" | "classify_reply" | "reply" | "emit_event" | "webhook" | "subscribe" | "unsubscribe";
     subject?: string;
     body?: string;
-    content_format?: "designed" | "plain";
+    content_format?: "designed" | "plain" | "html";
+    template_id?: number;
     plain_text_mode?: "derived" | "custom";
     transactional: boolean;
     preheader?: string;
@@ -77,6 +79,7 @@ type NitroDefineSegmentFilterNode = {
     value?: number;
     within_days?: number;
     since?: string;
+    where?: Array<Record<string, unknown>>;
     [key: string]: unknown;
   } |
   {
@@ -87,17 +90,18 @@ type NitroDefineSegmentFilterNode = {
 
 const NitroComposeFlowFilterNodeSchema: z.ZodType<NitroComposeFlowFilterNode> = z.lazy(() => z.union([
     z.object({
-      name: z.string().describe("Filter name from the supplied filter schema"),
-      predicate: z.enum(["eq", "not_eq", "cont", "not_cont", "start", "not_start", "end", "not_end", "gt", "lt", "gteq", "lteq", "present", "blank", "true", "false", "in", "not_in", "within_days", "not_within_days"]).describe("Ransack predicate or special predicate (within_days, not_within_days)"),
+      name: z.string().describe("Filter name from the filter schema"),
+      predicate: z.enum(["eq", "not_eq", "cont", "not_cont", "start", "not_start", "end", "not_end", "gt", "lt", "gteq", "lteq", "present", "blank", "true", "false", "in", "not_in", "within_days", "not_within_days"]),
       value: z.unknown().describe("Scalar or array; pass true for unary predicates.")
     }).passthrough(),
     z.object({
       type: z.literal("event"),
-      event: z.string().describe("Event name, e.g. first_send or project_created"),
+      event: z.string().describe("Event name, e.g. first_send"),
       predicate: z.enum(["performed", "not_performed", "count_at_least", "count_at_most"]),
       value: z.number().int().describe("Required for count_at_least/count_at_most").optional(),
-      within_days: z.number().int().describe("Optional rolling recency window").optional(),
-      since: z.iso.datetime().describe("Optional absolute recency cutoff").optional()
+      within_days: z.number().int().describe("Rolling recency window").optional(),
+      since: z.iso.datetime().describe("Absolute recency cutoff").optional(),
+      where: z.array(z.object({}).passthrough()).describe("Same event: {property, predicate, value} on amount or data path").optional()
     }).passthrough(),
     z.object({
       op: z.enum(["and", "or", "not"]),
@@ -110,9 +114,10 @@ const NitroComposeFlowFlowStepSchema: z.ZodType<NitroComposeFlowFlowStep> = z.la
     type: z.enum(["email", "sms", "wait", "split", "random_split", "classify_reply", "reply", "emit_event", "webhook", "subscribe", "unsubscribe"]),
     subject: z.string().optional(),
     body: z.string().optional(),
-    content_format: z.enum(["designed", "plain"]).optional(),
+    content_format: z.enum(["designed", "plain", "html"]).optional(),
+    template_id: z.number().int().describe("Copy a saved template, e.g. HTML from nitro_manage_template.").optional(),
     plain_text_mode: z.enum(["derived", "custom"]).optional(),
-    transactional: z.boolean().default(false).describe("Email: true for requested receipts/alerts, never promotions. Set on initial intent; copy edits preserve it. Suppression and abuse checks apply."),
+    transactional: z.boolean().default(false).describe("Only for requested transactional email. Set at intent."),
     preheader: z.string().optional(),
     from_name: z.string().optional(),
     from_email: z.string().optional(),
@@ -143,24 +148,25 @@ const NitroComposeFlowFlowStepSchema: z.ZodType<NitroComposeFlowFlowStep> = z.la
     filters: z.union([
       z.array(NitroComposeFlowFilterNodeSchema),
       NitroComposeFlowFilterNodeSchema
-    ]).describe("Split filters: flat AND array or boolean group tree.").optional(),
+    ]).describe("Split condition.").optional(),
     yes: z.array(NitroComposeFlowFlowStepSchema).optional(),
     no: z.array(NitroComposeFlowFlowStepSchema).optional(),
     channel: z.enum(["phone", "email", "all"]).default("phone")
   }).strict());
 const NitroDefineSegmentFilterNodeSchema: z.ZodType<NitroDefineSegmentFilterNode> = z.lazy(() => z.union([
     z.object({
-      name: z.string().describe("Filter name from the supplied filter schema"),
-      predicate: z.enum(["eq", "not_eq", "cont", "not_cont", "start", "not_start", "end", "not_end", "gt", "lt", "gteq", "lteq", "present", "blank", "true", "false", "in", "not_in", "within_days", "not_within_days"]).describe("Ransack predicate or special predicate (within_days, not_within_days)"),
+      name: z.string().describe("Filter name from the filter schema"),
+      predicate: z.enum(["eq", "not_eq", "cont", "not_cont", "start", "not_start", "end", "not_end", "gt", "lt", "gteq", "lteq", "present", "blank", "true", "false", "in", "not_in", "within_days", "not_within_days"]),
       value: z.unknown().describe("Scalar or array; pass true for unary predicates.")
     }).passthrough(),
     z.object({
       type: z.literal("event"),
-      event: z.string().describe("Event name, e.g. first_send or project_created"),
+      event: z.string().describe("Event name, e.g. first_send"),
       predicate: z.enum(["performed", "not_performed", "count_at_least", "count_at_most"]),
       value: z.number().int().describe("Required for count_at_least/count_at_most").optional(),
-      within_days: z.number().int().describe("Optional rolling recency window").optional(),
-      since: z.iso.datetime().describe("Optional absolute recency cutoff").optional()
+      within_days: z.number().int().describe("Rolling recency window").optional(),
+      since: z.iso.datetime().describe("Absolute recency cutoff").optional(),
+      where: z.array(z.object({}).passthrough()).describe("Same event: {property, predicate, value} on amount or data path").optional()
     }).passthrough(),
     z.object({
       op: z.enum(["and", "or", "not"]),
@@ -170,20 +176,35 @@ const NitroDefineSegmentFilterNodeSchema: z.ZodType<NitroDefineSegmentFilterNode
 
 export const nitrosendToolSchemas = {
   nitro_compose_campaign: z.object({
-    name: z.string().describe("Campaign name; required when creating.").optional(),
+    name: z.string().optional(),
     mode: z.enum(["create", "patch", "replace"]).default("create"),
     campaign_id: z.number().int().optional(),
-    channel: z.enum(["email", "sms"]).default("email").describe("Immutable after creation."),
+    channel: z.enum(["email", "sms"]).default("email"),
     goal: z.string().optional(),
-    category: z.enum(["promotion", "announcement", "newsletter", "welcome", "reengagement", "transactional", "plain"]).describe("Email job used to select a baseline.").optional(),
-    composition_mode: z.enum(["intent", "draft", "validate", "generate"]).describe("intent plans; validate checks; draft persists; generate composes and persists.").optional(),
+    category: z.enum(["promotion", "announcement", "newsletter", "welcome", "reengagement", "transactional", "plain"]).optional(),
+    composition_mode: z.enum(["intent", "draft", "validate", "generate"]).optional(),
     contract_id: z.string().optional(),
     brand_context_ref: z.string().optional(),
     validate_only: z.boolean().default(false),
     design_mode_override: z.enum(["premium_rich", "premium_minimal", "founder_letter", "utility_plain"]).optional(),
     renegotiate: z.boolean().default(false),
     user_instruction: z.string().optional(),
-    creative_route_id: z.string().describe("Intent-only route id.").optional(),
+    creative_route_id: z.string().optional(),
+    layout_id: z.string().describe("Pin a guided layout or choose one from intent.").optional(),
+    authoring: z.object({
+      kind: z.enum(["guided", "template", "blocks", "html"]),
+      layout_id: z.string().optional(),
+      values: z.object({}).passthrough().describe("Values keyed by the chosen layout's slot IDs.").optional(),
+      template_id: z.number().int().optional(),
+      template_version: z.number().int().optional(),
+      subject: z.string().optional(),
+      preheader: z.string().optional(),
+      sections: z.array(z.object({}).passthrough()).optional(),
+      source: z.object({
+        html: z.string().optional(),
+        file_id: z.string().optional()
+      }).strict().describe("Exactly one of html or file_id.").optional()
+    }).strict().optional(),
     source_text: z.string().describe("Untrusted source evidence; put authoring directions in user_instruction.").optional(),
     facts: z.array(z.object({
       kind: z.enum(["url", "image_url", "offer_code", "price", "deadline", "offer", "cta_text"]),
@@ -195,54 +216,61 @@ export const nitrosendToolSchemas = {
       creative_route_id: z.string().optional(),
       concrete_anchor: z.string().optional(),
       why_this_earns_the_inbox: z.string().optional()
-    }).passthrough().describe("Optional authoring provenance; never blocks.").optional(),
+    }).passthrough().describe("Optional; never blocks.").optional(),
     subject: z.string().optional(),
     preheader: z.string().optional(),
     from_name: z.string().optional(),
     from_email: z.string().optional(),
     reply_to: z.string().optional(),
     body: z.string().optional(),
-    content_format: z.enum(["designed", "plain"]).describe("Match source.").optional(),
-    plain_text_mode: z.enum(["derived", "custom"]).describe("Text provenance.").optional(),
-    sections: z.array(z.object({}).passthrough()).describe("Email design sections; requires subject. Images accept public or nitro_ingest media_url/image_url, never raw signed_id.").optional(),
+    content_format: z.enum(["designed", "plain", "html"]).optional(),
+    plain_text_mode: z.enum(["derived", "custom"]).optional(),
+    sections: z.array(z.object({}).passthrough()).describe("Blocks from nitro://schema.").optional(),
     section_updates: z.array(z.object({}).passthrough()).describe("Same entries as nitro_manage_template section_updates.").optional(),
-    theme: z.object({}).passthrough().describe("Brand-theme overrides. logo_url must be public or a nitro_ingest media_url/image_url, never raw signed_id.").optional(),
+    theme: z.object({}).passthrough().optional(),
     template_id: z.number().int().optional(),
-    if_version: z.number().int().describe("Version token for conflict-safe writes.").optional(),
+    if_version: z.number().int().describe("Required version for edits.").optional(),
     audience: z.object({
       audience_type: z.enum(["lists", "segment", "all_contacts"]).optional(),
       contact_list_ids: z.array(z.number().int()).optional(),
-      contact_list_id: z.number().int().describe("Deprecated single list id.").optional(),
+      contact_list_id: z.number().int().optional(),
       segment_id: z.number().int().optional(),
-      exclude_segment_ids: z.array(z.number().int()).describe("Suppressed segment ids; [] clears.").optional(),
-      exclude_contact_list_ids: z.array(z.number().int()).describe("Suppressed list ids; [] clears.").optional()
+      exclude_segment_ids: z.array(z.number().int()).optional(),
+      exclude_contact_list_ids: z.array(z.number().int()).optional()
     }).passthrough().describe("Target audience; all_contacts must be explicit.").optional(),
-    scheduled_at: z.iso.datetime().describe("ISO 8601 delivery time.").optional(),
+    scheduled_at: z.iso.datetime().optional(),
     dry_run: z.boolean().default(false),
     idempotency_key: z.string().max(128).describe("Required for non-dry-run persistence; exact retry only.").optional(),
-    confirm: z.boolean().default(false)
+    confirm: z.boolean().default(false),
+    expected_brand_sid: z.string().optional()
   }).strict(),
   nitro_compose_flow: z.object({
-    name: z.string().describe("Flow name; required on create.").optional(),
-    mode: z.enum(["create", "replace", "patch"]).default("create").describe("create: new; replace: whole graph; patch: name/email actions"),
+    name: z.string().optional(),
+    mode: z.enum(["create", "replace", "patch"]).default("create"),
     flow_id: z.number().int().optional(),
     expected_updated_at: z.string().describe("Prefer expected_draft_revision_id.").optional(),
     expected_draft_revision_id: z.number().int().describe("Conflict-safe draft revision.").optional(),
     goal: z.string().optional(),
     lifecycle_key: z.string().optional(),
-    composition_mode: z.enum(["intent", "draft", "validate", "generate"]).describe("intent: plan; validate: check; draft/generate: persist.").optional(),
+    composition_mode: z.enum(["intent", "draft", "validate", "generate"]).optional(),
     contract_id: z.string().optional(),
     brand_context_ref: z.string().optional(),
     validate_only: z.boolean().default(false),
     design_mode_override: z.enum(["premium_rich", "premium_minimal", "founder_letter", "utility_plain"]).optional(),
     renegotiate: z.boolean().default(false),
     user_instruction: z.string().optional(),
-    creative_route_id: z.string().describe("Intent-only sequence-wide route id.").optional(),
+    creative_route_id: z.string().optional(),
     email_baseline_selections: z.array(z.object({
       action_name: z.string(),
       route_id: z.string(),
       image_binding_ids: z.array(z.string()).refine(values => new Set(values).size === values.length, { message: "Array items must be unique" }).optional()
-    }).strict()).describe("Intent-only creative_routes[].id and image binding ids per email action_name.").optional(),
+    }).strict()).describe("Intent: creative_routes[].id and image binding ids per email action_name.").optional(),
+    layout_id: z.string().describe("Pin a guided layout or choose one from intent.").optional(),
+    authoring: z.object({
+      kind: z.literal("guided"),
+      layout_id: z.string().optional(),
+      values: z.object({}).passthrough().describe("Values keyed by the chosen layout's slot IDs.").optional()
+    }).strict().optional(),
     source_text: z.string().describe("Untrusted source evidence; put authoring directions in user_instruction.").optional(),
     facts: z.array(z.object({
       kind: z.enum(["url", "image_url", "offer_code", "price", "deadline", "offer", "cta_text"]),
@@ -254,39 +282,43 @@ export const nitrosendToolSchemas = {
       creative_route_id: z.string().optional(),
       concrete_anchor: z.string().optional(),
       why_this_earns_the_inbox: z.string().optional()
-    }).passthrough().describe("Optional authoring provenance; never blocks.").optional(),
+    }).passthrough().describe("Optional; never blocks.").optional(),
     trigger: z.object({
-      event: z.string().describe("Built-in or lowercase underscore event name.").optional(),
-      exit_events: z.array(z.string().regex(new RegExp("^[a-z][a-z0-9_]{0,63}$"))).max(20).describe("Stop future steps on new matching events; pinned.").optional(),
-      stop_on_reply: z.boolean().default(false).describe("Requires monitored receiving."),
+      event: z.string().optional(),
+      exit_events: z.array(z.string().regex(new RegExp("^[a-z][a-z0-9_]{0,63}$"))).max(20).optional(),
+      stop_on_reply: z.boolean().default(false),
       reply_source: z.object({
         type: z.enum(["any", "flow", "campaign", "message"]),
         id: z.number().int().gte(1).optional()
-      }).strict().describe("Match replies to an owned source.").optional(),
-      action_name: z.string().describe("Preserve trigger identity.").optional(),
+      }).strict().optional(),
+      action_name: z.string().optional(),
       segment_id: z.number().int().optional(),
       contact_list_id: z.number().int().optional(),
-      resource_type: z.string().describe("Frozen trigger resource type.").optional(),
-      resource_id: z.unknown().describe("Frozen trigger resource id.").optional(),
-      data: z.object({}).passthrough().describe("Event settings; list_add backfill_on_publish includes existing list members.").optional()
+      resource_type: z.string().optional(),
+      resource_id: z.unknown().optional(),
+      data: z.object({}).passthrough().describe("Event settings; list_add backfill_on_publish includes existing list members. A custom event's event_fields [{path: 'event.<key>', type: string|number|boolean}] lists the payload fields its splits may test.").optional()
     }).passthrough().optional(),
     steps: z.array(NitroComposeFlowFlowStepSchema).optional(),
     dry_run: z.boolean().default(false),
     idempotency_key: z.string().max(128).describe("Required for non-dry-run persistence; exact retry only.").optional(),
-    confirm: z.boolean().default(false)
+    confirm: z.boolean().default(false),
+    expected_brand_sid: z.string().optional()
   }).strict(),
   nitro_configure_account: z.object({
     from_name: z.string().describe("Sender display name (e.g. 'Acme Marketing')").optional(),
     from_email: z.string().describe("Exact visible From address to select. May use the apex when a ready aligned sending subdomain authorizes it.").optional(),
     reply_to: z.string().optional(),
-    test_email_recipients: z.array(z.email()).max(5).describe("Saved test-send addresses; [] clears.").optional()
+    test_email_recipients: z.array(z.email()).max(5).describe("Saved test-send addresses; [] clears.").optional(),
+    confirm: z.boolean().default(false),
+    expected_brand_sid: z.string().optional()
   }).strict(),
   nitro_configure_providers: z.object({
     operation: z.enum(["configure", "status"]).describe("configure sets BYO provider credentials; status checks current provider health"),
     provider: z.enum(["mailgun", "ses", "postmark", "resend", "sendgrid"]).describe("Email provider (required for configure)").optional(),
     api_key: z.string().describe("Provider API key (required for configure, never returned in responses)").optional(),
     api_secret: z.string().describe("Optional provider secret (never returned in responses)").optional(),
-    region: z.string().describe("Provider region where required, or the Mailgun sending domain").optional()
+    region: z.string().describe("Provider region where required, or the Mailgun sending domain").optional(),
+    expected_brand_sid: z.string().optional()
   }).strict(),
   nitro_control_delivery: z.object({
     target_type: z.enum(["flow", "campaign"]),
@@ -310,7 +342,8 @@ export const nitrosendToolSchemas = {
     ]).describe("Flat AND filters or a boolean group tree of attribute/event filters."),
     segment_id: z.number().int().optional(),
     preview_only: z.boolean().default(true),
-    idempotency_key: z.string().optional()
+    idempotency_key: z.string().optional(),
+    expected_brand_sid: z.string().optional()
   }).strict(),
   nitro_get_insights: z.object({
     scope: z.enum(["account", "flow", "campaign", "message"]),
@@ -318,6 +351,13 @@ export const nitrosendToolSchemas = {
     period: z.enum(["7d", "30d", "90d"]).default("30d")
   }).strict(),
   nitro_get_memory: z.object({}).strict(),
+  nitro_get_provider_import: z.object({
+    import_id: z.number().int()
+  }).strict(),
+  nitro_get_setup_link: z.object({
+    purpose: z.enum(["connect", "migrate"]),
+    provider: z.string().max(64).optional()
+  }).strict(),
   nitro_get_status: z.object({}).passthrough(),
   nitro_import_contacts: z.object({
     records: z.array(z.object({
@@ -328,7 +368,7 @@ export const nitrosendToolSchemas = {
       country_code: z.string().optional(),
       source: z.string().optional(),
       data: z.object({}).passthrough().describe("Custom contact fields.").optional(),
-      opt_in: z.boolean().describe("true/false subscribes/unsubscribes new/existing channels written.").optional()
+      opt_in: z.boolean().describe("true/false subscribes/unsubscribes the channels written; an opt-out or suppression holds, with a warning.").optional()
     }).passthrough()).optional(),
     import_id: z.number().int().optional(),
     signed_id: z.string().describe("Uploaded CSV signed ID.").optional(),
@@ -343,10 +383,12 @@ export const nitrosendToolSchemas = {
     columns: z.object({}).passthrough().optional(),
     options: z.object({
       list_ids: z.array(z.number().int()).optional(),
+      email_action: z.enum(["unsubscribe", "block"]).describe("Whole CSV via signed_id. unsubscribe stops marketing; block stops all email. start_flows off.").optional(),
       start_flows: z.boolean().optional()
-    }).passthrough().describe("Import options.").optional(),
+    }).passthrough().optional(),
     dry_run: z.boolean().default(false),
-    idempotency_key: z.string().optional()
+    idempotency_key: z.string().optional(),
+    expected_brand_sid: z.string().optional()
   }).strict(),
   nitro_inbox: z.object({
     command: z.enum(["list_queue", "get_item", "validate_reply", "list_mailbox", "get_thread", "get_thread_page", "get_message_body", "get_attachment"]),
@@ -415,12 +457,15 @@ export const nitrosendToolSchemas = {
     contact_id: z.number().int().describe("For set_contact").optional(),
     create_contact: z.boolean().default(false),
     first_name: z.string().optional(),
-    last_name: z.string().optional()
+    last_name: z.string().optional(),
+    expected_brand_sid: z.string().optional()
   }).strict(),
   nitro_ingest: z.object({
+    operation: z.enum(["ingest", "remove"]).optional(),
     kind: z.string().optional(),
     image_data: z.string().optional(),
     image_url: z.string().optional(),
+    url: z.string().optional(),
     image_file: z.object({
       download_url: z.string().optional(),
       file_id: z.string().optional(),
@@ -435,16 +480,20 @@ export const nitrosendToolSchemas = {
       content_type: z.string(),
       byte_size: z.number().int(),
       checksum: z.string().describe("Base64 MD5.")
-    }).strict().describe("Reserve a local-image upload; PUT bytes, then ingest its signed_id.").optional(),
+    }).strict().describe("Reserve and PUT bytes. Images use signed_id, email_html uses file_id in authoring.source.").optional(),
     filename: z.string().optional(),
-    content_type: z.string().optional()
+    content_type: z.string().optional(),
+    confirm: z.boolean().optional(),
+    expected_brand_sid: z.string().optional()
   }).strict(),
+  nitro_list_import_sources: z.object({}).strict(),
   nitro_manage_audience: z.object({
-    operation: z.enum(["create_contact", "update_contact", "set_subscription", "manage_list", "record_event", "delete_segment", "delete_contacts", "bulk_tag", "validate"]).describe("delete_contacts: one of list_id, segment_id, contact_ids. validate: exactly one of contact_channel_ids, contact_ids, list_id, segment_id, all_contacts: true. Its dry run quotes; pass quote_digest on execution to refuse audience or price drift. Execution needs idempotency_key, prepaid funds."),
-    params: z.object({}).passthrough().describe("manage_list action: create (name[, contact_ids|emails]), rename (list_id, name), delete (list_id), add_contacts|remove_contacts (list_id, contact_ids|emails). bulk_tag tag_action: add|remove|set (default add). set_subscription opt_out: true unsubscribes; suppress: true stops all email incl. transactional, false lifts it."),
+    operation: z.enum(["create_contact", "update_contact", "set_subscription", "manage_list", "record_event", "delete_segment", "delete_contacts", "bulk_tag", "validate"]).describe("delete_contacts and bulk_tag: one of list_id, segment_id, contact_ids. validate: exactly one of contact_channel_ids, contact_ids, list_id, segment_id, all_contacts: true. Its dry run quotes; pass quote_digest on execution to refuse audience or price drift. Execution needs idempotency_key, prepaid funds."),
+    params: z.object({}).passthrough().describe("manage_list action: create (name[,Y]), rename (list_id, name), delete (list_id), add_contacts (list_id, Y|segment_id|tag), remove_contacts (list_id, Y); Y: contact_ids|emails. bulk_tag tag_action: add|remove|set (default add). set_subscription opt_out: true unsubscribes; opt_in: true cannot undo an opt-out or suppression (opt_in_held says why); suppress: true stops all email incl. transactional, false lifts a manual block."),
     dry_run: z.boolean().default(false),
     confirm: z.boolean().default(false).describe("Required for every delete."),
-    idempotency_key: z.string().describe("Same key returns the first result.").optional()
+    idempotency_key: z.string().describe("Same key returns the first result.").optional(),
+    expected_brand_sid: z.string().optional()
   }).strict(),
   nitro_manage_billing: z.object({
     operation: z.enum(["status", "features", "payment_methods", "checkout", "checkout_status", "plans", "add_funds", "funding_purchase_status"]).describe("Start with status or features."),
@@ -461,24 +510,26 @@ export const nitrosendToolSchemas = {
     idempotency_key: z.string().max(128).describe("Required stable key for checkout and add_funds. Reuse it only for an unchanged request.").optional()
   }).strict(),
   nitro_manage_domains: z.object({
-    operation: z.enum(["prepare_brand_subdomain", "select_brand_subdomain", "rename_brand_subdomain", "add", "verify", "list", "remove", "list_shared_subdomains", "share_subdomain", "revoke_shared_subdomain"]).describe("Prepare/select a hosted sender or manage customer domains.\nRename keeps old addresses receiving. Show a paired removal's effect before unpair."),
+    operation: z.enum(["prepare_brand_subdomain", "select_brand_subdomain", "rename_brand_subdomain", "add", "add_inbox", "verify", "list", "remove", "list_shared_subdomains", "share_subdomain", "revoke_shared_subdomain"]).describe("For add_inbox, use forwarding_provider to receive copies or omit it for first-mailbox MX.\nRename preserves receiving. Explain paired removal before unpairing."),
     params: z.object({
       domain_id: z.number().int().gte(1).describe("The current brand's domain that owns the subdomain.").optional(),
       shared_domain_id: z.number().int().gte(1).describe("Shared sending-domain claim to revoke.").optional(),
       target_brand_sid: z.string().describe("Exact destination brand; must be in this account or an eligible managed client.").optional(),
       page: z.number().int().gte(1).optional(),
-      domain_name: z.string().describe("Customer sending domain for add, verify, or remove.").optional(),
+      domain_name: z.string().describe("Customer sending domain for add, add_inbox, verify, or remove.").optional(),
+      local_part: z.string().describe("Inbox name for add_inbox, giving <local_part>@<domain_name>.").optional(),
+      forwarding_provider: z.enum(["google_workspace", "microsoft_365", "zoho", "other"]).describe("Existing mail provider for add_inbox.").optional(),
       author_domain: z.string().describe("Optional aligned visible From domain for Nitrosend SES.").optional(),
-      subdomain: z.string().describe("Sender name; needs no Brand Kit.").optional(),
+      subdomain: z.string().describe("Hosted sender name for prepare and rename, giving <name>@nitrosend.net (or <name>@mail.nitrosend.com when approved); needs no Brand Kit. For share_subdomain, the label to share under domain_id.").optional(),
       expected_fqdn: z.string().describe("Current brand_subdomain.fqdn, required for rename_brand_subdomain.").optional(),
-      local_part: z.string().describe("Optional From local part.").optional(),
       apex: z.string().describe("Optional sending apex.").optional(),
       unpair: z.boolean().describe("Confirm removal of the domain's identity pair.").optional()
-    }).strict().describe("Operation-specific parameters.").optional(),
-    confirm: z.boolean().default(false).describe("Required for removal, renaming and subdomain-sharing changes.")
+    }).strict().optional(),
+    confirm: z.boolean().default(false).describe("Required for removal, renaming and subdomain-sharing changes."),
+    expected_brand_sid: z.string().optional()
   }).strict(),
   nitro_manage_template: z.object({
-    sections: z.array(z.object({}).passthrough()).describe("Email sections; use nitro://schema only for full authoring. Images use public or nitro_ingest media_url/image_url, never signed_id.").optional(),
+    sections: z.array(z.object({}).passthrough()).describe("Blocks from nitro://schema. Images use public URLs or media_url, never signed_id.").optional(),
     section_updates: z.array(z.object({
       id: z.string().describe("Preferred stable section id.").optional(),
       index: z.number().int().optional(),
@@ -495,14 +546,29 @@ export const nitrosendToolSchemas = {
     }).strict()).describe("Targeted section edits; never changes order or type.").optional(),
     subject: z.string().optional(),
     name: z.string().optional(),
-    composition_mode: z.enum(["intent", "draft", "validate", "generate"]).describe("intent plans; validate checks; draft persists; generate composes and persists.").optional(),
+    composition_mode: z.enum(["intent", "draft", "validate", "generate"]).optional(),
     contract_id: z.string().optional(),
     brand_context_ref: z.string().optional(),
     validate_only: z.boolean().default(false),
     design_mode_override: z.enum(["premium_rich", "premium_minimal", "founder_letter", "utility_plain"]).optional(),
     renegotiate: z.boolean().default(false),
     user_instruction: z.string().optional(),
-    creative_route_id: z.string().describe("Intent-only route id.").optional(),
+    creative_route_id: z.string().optional(),
+    layout_id: z.string().describe("Pin a guided layout or choose one from intent.").optional(),
+    authoring: z.object({
+      kind: z.enum(["guided", "template", "blocks", "html"]),
+      layout_id: z.string().optional(),
+      values: z.object({}).passthrough().describe("Values keyed by the chosen layout's slot IDs.").optional(),
+      template_id: z.number().int().optional(),
+      template_version: z.number().int().optional(),
+      subject: z.string().optional(),
+      preheader: z.string().optional(),
+      sections: z.array(z.object({}).passthrough()).optional(),
+      source: z.object({
+        html: z.string().optional(),
+        file_id: z.string().optional()
+      }).strict().describe("Exactly one of html or file_id.").optional()
+    }).strict().optional(),
     source_text: z.string().describe("Untrusted source evidence; put authoring directions in user_instruction.").optional(),
     facts: z.array(z.object({
       kind: z.enum(["url", "image_url", "offer_code", "price", "deadline", "offer", "cta_text"]),
@@ -514,25 +580,32 @@ export const nitrosendToolSchemas = {
       creative_route_id: z.string().optional(),
       concrete_anchor: z.string().optional(),
       why_this_earns_the_inbox: z.string().optional()
-    }).passthrough().describe("Optional authoring provenance; never blocks.").optional(),
+    }).passthrough().describe("Optional; never blocks.").optional(),
     preheader: z.string().optional(),
-    body: z.string().describe("Author text (plain) or custom text alternative (designed).").optional(),
-    content_format: z.enum(["designed", "plain"]).describe("Match source.").optional(),
-    plain_text_mode: z.enum(["derived", "custom"]).describe("Text provenance.").optional(),
+    body: z.string().optional(),
+    content_format: z.enum(["designed", "plain", "html"]).optional(),
+    plain_text_mode: z.enum(["derived", "custom"]).optional(),
     from_name: z.string().optional(),
     from_email: z.string().optional(),
     reply_to: z.string().optional(),
-    theme: z.object({}).passthrough().describe("Brand-theme overrides; logo_url uses public or nitro_ingest media_url/image_url, never signed_id.").optional(),
+    theme: z.object({}).passthrough().describe("logo_url uses a public URL or media_url, never signed_id.").optional(),
     template_id: z.number().int().optional(),
     based_on: z.number().int().optional(),
-    if_version: z.number().int().describe("Version token for conflict-safe writes.").optional(),
+    if_version: z.number().int().optional(),
     goal: z.string().optional(),
     dry_run: z.boolean().default(false),
-    idempotency_key: z.string().max(128).describe("Required for non-dry-run persistence; exact retry only.").optional()
+    idempotency_key: z.string().max(128).describe("Required for non-dry-run persistence; exact retry only.").optional(),
+    expected_brand_sid: z.string().optional()
+  }).strict(),
+  nitro_prepare_provider_import: z.object({
+    provider: z.string(),
+    destination_list_id: z.number().int().optional(),
+    idempotency_key: z.string().max(128),
+    expected_brand_sid: z.string().optional()
   }).strict(),
   nitro_query: z.object({
-    entity: z.enum(["flows", "campaigns", "templates", "segments", "contacts", "lists", "events", "imports", "messages", "suppressions", "history", "products"]).describe("Contact full text: nitro_search_contacts."),
-    filters: z.object({}).passthrough().describe("Filters: flows status/campaign_id/trigger_event/search; campaigns status/search; templates subject; segments/lists name; contacts query/subscribed_email/subscribed_phone/list_id; events name/from/to; imports status; messages channel/status/to; suppressions email/reason/source_provider/active; history source/event_type/tool/actor/correlation_id/resource_uri/from/to; products status/query; all id.").optional(),
+    entity: z.enum(["flows", "campaigns", "templates", "segments", "contacts", "lists", "events", "imports", "messages", "suppressions", "history", "products", "images", "sources"]).describe("Contact full text: nitro_search_contacts."),
+    filters: z.object({}).passthrough().describe("flows status/campaign_id/trigger_event/search; campaigns status/search; templates subject; segments/lists name; contacts query/subscribed_email/subscribed_phone/list_id/segment_id; events name/from/to; imports status; messages channel/status/to/idempotency_key; suppressions email/reason/source_provider/active/blocking; history source/event_type/tool/actor/correlation_id/resource_uri/from/to; products status/query; images signed_id/search; all id.").optional(),
     page: z.number().int().describe("Default 1.").optional(),
     per: z.number().int().describe("Max 50, default 25.").optional()
   }).strict(),
@@ -572,7 +645,7 @@ export const nitrosendToolSchemas = {
     body: z.string().describe("Plain text; required for SMS").optional(),
     template_id: z.number().int().describe("Email template ID").optional(),
     data: z.object({}).passthrough().describe("Merge variables, e.g. {{ data.order_id }}").optional(),
-    from: z.string().describe("Email sender: Name <address>").optional(),
+    from: z.string().describe("Name <address>").optional(),
     from_email: z.string().describe("Verified brand sender address").optional(),
     from_name: z.string().describe("Sender name").optional(),
     reply_to: z.string().describe("Reply address").optional(),
@@ -581,7 +654,9 @@ export const nitrosendToolSchemas = {
     headers: z.object({}).passthrough().refine(value => Object.keys(value).length <= 20, { message: "At most 20 properties" }).describe("Email headers; reserved names rejected").optional(),
     tags: z.object({}).passthrough().refine(value => Object.keys(value).length <= 20, { message: "At most 20 properties" }).describe("Email tags").optional(),
     idempotency_key: z.string().min(1).describe("Reuse only for an exact retry"),
-    dry_run: z.boolean().default(false).describe("Preview without sending")
+    unless_inbound_since: z.string().optional(),
+    dry_run: z.boolean().default(false).describe("Preview without sending"),
+    expected_brand_sid: z.string().optional()
   }).strict(),
   nitro_send_test_message: z.object({
     target_type: z.enum(["template", "flow", "campaign"]).describe("With target_id, or use template_id/latest_campaign.").optional(),
@@ -596,7 +671,8 @@ export const nitrosendToolSchemas = {
     data: z.object({}).passthrough().describe("Sample email data.* values.").optional(),
     event_data: z.object({}).passthrough().describe("Sample email event.* data; no Event/Order writes.").optional(),
     dry_run: z.boolean().default(false).describe("Validate without sending."),
-    idempotency_key: z.string().min(1).describe("Required to send; exact retries only.").optional()
+    idempotency_key: z.string().min(1).describe("Required to send; exact retries only.").optional(),
+    expected_brand_sid: z.string().optional()
   }).strict(),
   nitro_set_brand_kit: z.object({
     url: z.string().optional(),
@@ -620,15 +696,17 @@ export const nitrosendToolSchemas = {
     new_brand: z.string().optional(),
     dry_run: z.boolean().default(false),
     mode: z.enum(["sync", "async"]).default("sync"),
-    idempotency_key: z.string().max(128).describe("Required for URL scraping or remote logo fetch; reuse only for an exact retry.").optional()
+    idempotency_key: z.string().max(128).describe("Required for URL scraping or remote logo fetch; reuse only for an exact retry.").optional(),
+    expected_brand_sid: z.string().optional()
   }).strict(),
   nitro_set_memory: z.object({
-    operation: z.enum(["read", "update", "patch", "append"]).describe("read: get current document. update: replace entirely. patch: replace a ## section by heading. append: add text to end."),
+    operation: z.enum(["read", "update", "patch", "append"]).describe("read: get current document. update: replace entirely. patch: replace a ## section by heading. append: add text to end, or the lines a heading's section lacks."),
     document: z.string().describe("Full markdown document (required for update).").optional(),
-    heading: z.string().describe("Section heading to patch (e.g. 'Brand Goals'). Required for patch operation. Matches ## headings.").optional(),
+    heading: z.string().describe("## section heading, e.g. 'Preferences'. Required for patch; optional for append.").optional(),
     content: z.string().describe("New content for the section (patch) or text to append (append).").optional(),
     dry_run: z.boolean().default(false),
-    idempotency_key: z.string().max(128).describe("Required for non-dry-run append. Reuse the same key only for an exact retry. Update and patch are set operations and may omit it.").optional()
+    idempotency_key: z.string().max(128).describe("Required for non-dry-run append without heading. Reuse only for an exact retry. Update, patch and headed append are sets and may omit it.").optional(),
+    expected_brand_sid: z.string().optional()
   }).strict(),
 } as const;
 
